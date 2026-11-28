@@ -2027,9 +2027,14 @@ static void drawParticles() {
 // up sooner) and stops short of a full mirror.
 static constexpr float WET_SHEEN = 0.30f;     // how much comes through looking straight down
 static constexpr float WET_MIRROR = 0.85f;    // ... and skimming the surface (the top of the curve)
-static uint8_t s_lumLv[256];                  // each palette entry's brightness as a level of the road's ramp
-static float s_fresK[256];                    // the Fresnel curve by rows below the horizon (this frame's focal length)
+static uint8_t* s_lumLv = nullptr;           // each palette entry's brightness as a level of the road's ramp (256)
+static float* s_fresK = nullptr;              // the Fresnel curve by rows below the horizon, this frame's focal length (256)
 static void buildWetTables() {
+    if (!s_fresK) {                           // allocated once, the first wet frame: off the static RAM segment (it's full)
+        s_lumLv = (uint8_t*)memFast(256);
+        s_fresK = (float*)memFast(256 * sizeof(float));
+        if (!s_lumLv || !s_fresK) { s_fresK = nullptr; return; }
+    }
     static uint8_t tick = 0;
     if (!(tick++ & 7)) {                                     // the palette drifts slowly: every 8th frame is plenty
         float rl[16];
@@ -2067,7 +2072,7 @@ MR_HOT static void reflectPass() {
             // lakes keep the screen dither they were approved with; only wet road and mud use the surface's own grain
             float gp = (water || !s_gpat) ? dith(x, y) : s_gpat[i] * (1.f / 255.f);
             if (water) fb[i] = (fres > gp) ? r : cur;
-            else if (cur >= P_ROAD && cur < P_ROAD + 16) {           // wet tarmac (above)
+            else if (cur >= P_ROAD && cur < P_ROAD + 16 && s_fresK) {   // wet tarmac (above)
                 int dy = (int)(y - horX[x]); dy = dy < 0 ? 0 : (dy > 255 ? 255 : dy);
                 const float a = s_wet * s_fresK[dy];
                 if ((a - 0.6f * s_wet) * 4.f > gp) fb[i] = r;       // skimming (the top of the curve): a mirror, in its own colours

@@ -56,12 +56,20 @@ static inline float riverGorge(const Land& L) {
 // at a lattice's corners (remembered: 16 squares) and blended, with the blend's own gradient. A baked cell costs a few
 // multiplies instead of one to three 2-octave noises (that had made baking a quarter dearer: choppy at speed).
 struct LatMemo { int i, j; float v[4]; };
-static LatMemo s_mRiver[16], s_mTrail[16], s_mBike[16];
-static void latReset() { for (int k = 0; k < 16; k++) s_mRiver[k].i = s_mTrail[k].i = s_mBike[k].i = 0x7fffffff; }
+// the three memos (16 squares each) are allocated at terrainInit, off the static RAM segment (it's full)
+static LatMemo* s_lat = nullptr;
+#define s_mRiver (s_lat)
+#define s_mTrail (s_lat ? s_lat + 16 : nullptr)
+#define s_mBike (s_lat ? s_lat + 32 : nullptr)
+static void latReset() {
+    if (!s_lat) s_lat = (LatMemo*)memFast(sizeof(LatMemo) * 48);
+    if (s_lat) for (int k = 0; k < 48; k++) s_lat[k].i = 0x7fffffff;
+}
 static float latField(LatMemo* memo, float x, float z, float S, float f, uint32_t salt, float& gx, float& gz) {
     const float fx = x * (1.f / S), fz = z * (1.f / S);
     const int i = (int)floorf(fx), j = (int)floorf(fz);
-    LatMemo& m = memo[(i & 3) | ((j & 3) << 2)];
+    LatMemo tmp; tmp.i = 0x7fffffff;                                // (no memo: just this square, worked out now)
+    LatMemo& m = memo ? memo[(i & 3) | ((j & 3) << 2)] : tmp;
     if (m.i != i || m.j != j) {
         m.i = i; m.j = j;
         const float x0 = i * S * f, z0 = j * S * f, x1 = (i + 1) * S * f, z1 = (j + 1) * S * f;
@@ -1257,7 +1265,8 @@ static inline float cropRaise(const Cell& k) {
 // terrainGround puts the exact shape back (the land as baked, less the jump as the cells have it, plus the jump as it
 // is). Refreshed as the car moves.
 struct Feat { uint8_t kind; float x, z; Ramp r; };            // kind 1 tabletop, 2 launch ramp, 3 singletrack kicker
-static Feat s_feat[12]; static int s_featN = 0; static float s_featX = 1e9f, s_featZ = 1e9f;
+static Feat* s_feat = nullptr;           // 12 of them, allocated at the first refresh (off the static RAM segment)
+static int s_featN = 0; static float s_featX = 1e9f, s_featZ = 1e9f;
 static float featH(const Feat& f, float x, float z) {
     if (f.kind == 2) return rampAt(x, z, f.r);
     const float R = f.kind == 1 ? 4.5f : 2.6f, H = f.kind == 1 ? 1.6f : 1.1f, K = f.kind == 1 ? 1.7f : 2.2f;
@@ -1267,6 +1276,8 @@ static float featH(const Feat& f, float x, float z) {
 static void featRefresh(float cx, float cz) {
     if (sq(cx - s_featX) + sq(cz - s_featZ) < 8.f * 8.f) return;
     s_featX = cx; s_featZ = cz; s_featN = 0;
+    if (!s_feat) s_feat = (Feat*)memFast(sizeof(Feat) * 12);
+    if (!s_feat) return;
     const Land& L = journeyLand();
     if (!trailLand(L)) return;
     const float R = 70.f;
